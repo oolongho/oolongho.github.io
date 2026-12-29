@@ -1,0 +1,48 @@
+name: Refresh Shenzhen forecast
+
+on:
+  schedule:
+    - cron: '37 2,8,14,20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: shenzhen-weather
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Check forecast
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { fetchForecast } from "./.github/forecast.mjs";
+          const current = JSON.parse(readFileSync("weather.json", "utf8"));
+          const next = await fetchForecast();
+          if (!current || next.time >= current.time) {
+            writeFileSync("weather.json", JSON.stringify(next));
+          }
+          NODE
+      - name: Update weather file and refresh Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! git diff --quiet -- weather.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Refresh Shenzhen forecast" -- weather.json
+            git push origin HEAD:main
+          elif [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            echo "Forecast unchanged"
+            exit 0
+          fi
+          # GITHUB_TOKEN commits alone do not start a branch-based Pages build.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
